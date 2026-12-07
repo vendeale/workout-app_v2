@@ -20,7 +20,8 @@ logger = logging.getLogger(__name__)
 st.set_page_config(
     page_title="Aquatime Workout Manager",
     page_icon="🚴‍♂️",
-    layout="wide"
+    layout="wide",
+    initial_sidebar_state="expanded"
 )
 
 # ---------------------------------------------------------------------------
@@ -141,14 +142,9 @@ def fetch_all_data(id_foglio: str) -> list[dict]:
 # ACCESSO AI DATI — QUADRATURA CASSA
 # ---------------------------------------------------------------------------
 def get_or_create_quadrature_sheet() -> gspread.Worksheet:
-    """
-    Restituisce il tab 'Quadrature'. Se non esiste lo crea con le intestazioni.
-    Usa get_spreadsheet() cachato per evitare chiamate API ridondanti.
-    """
     spreadsheet = get_spreadsheet()
     try:
         ws = spreadsheet.worksheet(QUADRATURE_SHEET_NAME)
-        # Verifica che le intestazioni esistano
         if not ws.row_values(1):
             ws.append_row(QUADRATURE_HEADERS)
     except gspread.exceptions.WorksheetNotFound:
@@ -163,10 +159,6 @@ def get_or_create_quadrature_sheet() -> gspread.Worksheet:
 
 
 def get_last_saldo_iniziale(sede: str) -> float:
-    """
-    Recupera l'ultimo Saldo_Finale dal tab Quadrature per la sede indicata.
-    Usa fetch_quadrature_data cachato — nessuna doppia lettura API.
-    """
     try:
         records = fetch_quadrature_data(sede)
         if records:
@@ -178,18 +170,13 @@ def get_last_saldo_iniziale(sede: str) -> float:
 
 @st.cache_data(ttl=60)
 def fetch_quadrature_data(sede: str) -> list[dict]:
-    """
-    Legge i record del tab Quadrature per la sede indicata.
-    Cachato 60s — breve TTL per bilanciare freschezza e performance.
-    Invalidato esplicitamente dopo ogni scrittura/cancellazione.
-    """
     try:
         ws = get_or_create_quadrature_sheet()
         all_records = ws.get_all_records()
         result = []
         for i, r in enumerate(all_records):
             if str(r.get("Sede", "")).strip() == sede:
-                r["SHEET_ROW"] = i + 2  # riga 1 = intestazione
+                r["SHEET_ROW"] = i + 2
                 result.append(r)
         return result
     except Exception as e:
@@ -200,7 +187,6 @@ def fetch_quadrature_data(sede: str) -> list[dict]:
 # UTILITY — WORKOUT
 # ---------------------------------------------------------------------------
 def force_numeric(val) -> float:
-    """Converte qualsiasi valore (None, stringa con virgola, numero) in float."""
     if val is None or val == "":
         return 0.0
     try:
@@ -208,7 +194,6 @@ def force_numeric(val) -> float:
     except (ValueError, TypeError):
         return 0.0
 
-# Alias breve usato nei calcoli live del form (None → 0.0)
 _nv = force_numeric
 
 
@@ -283,14 +268,6 @@ def _retry(fn, *args, max_retries: int = 3, **kwargs) -> bool:
 # UTILITY — QUADRATURA CASSA
 # ---------------------------------------------------------------------------
 def calcola_quadratura(inp: dict) -> dict:
-    """
-    Replica le formule Excel del FOGLIO_CASSA_GIORNALIERO:
-      U25  = SUM(A25:T27)  → Tot_Scontrini
-      W33  = SUM(A33:V35)  → Tot_Fatture
-      AA41 = SUM(A41:Z43)  → Tot_Generale (= Tot_Scontrini + Tot_Fatture)
-      I60  = G25+G33       → Incasso_Contanti
-      I73  = I58+I60-I62-I64-I66-I68-I70 → Saldo_Finale
-    """
     d = inp.copy()
 
     d["Tot_Scontrini"] = round(sum([
@@ -311,19 +288,11 @@ def calcola_quadratura(inp: dict) -> dict:
     ]), 2)
 
     d["Tot_Generale"] = round(d["Tot_Scontrini"] + d["Tot_Fatture"], 2)
-
-    # O15 = F15+K15 = Tot_Generale + Sospeso
     d["Sospeso_Booker"] = round(d["Tot_Generale"] + d.get("Sospeso", 0.0), 2)
-
-    # E52 = A52+C52 → Totale Altri Servizi
     d["AS_Totale"] = round(d.get("AS_Altro", 0.0) + d.get("AS_Aquatime", 0.0), 2)
-
-    # Incasso contanti = contanti scontrini + contanti fatture (cella I60 = G25+G33)
     d["Incasso_Contanti"] = round(
         d.get("Sc_Contanti", 0.0) + d.get("Ft_Contanti", 0.0), 2
     )
-
-    # Saldo finale = I73 = I58 + I60 - I62 - I64 - I66 - I68 - I70
     d["Saldo_Finale"] = round(
         d.get("Saldo_Iniziale", 0.0)
         + d["Incasso_Contanti"]
@@ -337,15 +306,7 @@ def calcola_quadratura(inp: dict) -> dict:
     return d
 
 
-
-
 def _fmt(val) -> str:
-    """
-    Formatta un valore numerico come stringa Euro per il PDF.
-    Usa force_numeric invece di float() per gestire correttamente
-    stringhe con virgola decimale (es. "550,0") che arrivano dal
-    Google Sheet e farebbero fallire float() restituendo EUR 0,00.
-    """
     f = force_numeric(val)
     return f"EUR {f:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
@@ -388,7 +349,6 @@ def generate_pdf(df_atleta: pd.DataFrame, nome_atleta: str) -> bytes | None:
         pdf.cell(64, 10, f"KCAL MEDIE: {cal_avg:.0f}",      1, 1, "C", True)
         pdf.ln(5)
 
-        # Larghezze: 22+35+30+13+13+17+15+35 = 180mm (entro margini A4)
         col_widths = [22, 35, 30, 13, 13, 17, 15, 35]
         headers    = ["Data", "Programma", "Livello", "Km", "Km/h", "Cal.", "T.C", "Note"]
         pdf.set_font("helvetica", "B", 9)
@@ -398,10 +358,7 @@ def generate_pdf(df_atleta: pd.DataFrame, nome_atleta: str) -> bytes | None:
             pdf.cell(w, 8, h, 1, 0, "C", True)
         pdf.ln()
 
-        # Trova colonne Note e Temperatura
-        c_note = next(
-            (c for c in cols if str(c).strip().upper() == "NOTE"), None
-        )
+        c_note = next((c for c in cols if str(c).strip().upper() == "NOTE"), None)
         c_temp = get_exact_col(cols, "TEMP")
         pdf.set_text_color(0, 0, 0)
         pdf.set_font("helvetica", "", 8)
@@ -439,11 +396,6 @@ def generate_pdf(df_atleta: pd.DataFrame, nome_atleta: str) -> bytes | None:
 # GENERAZIONE PDF — QUADRATURA CASSA
 # ---------------------------------------------------------------------------
 def genera_pdf_quadratura(d: dict) -> bytes | None:
-    """
-    Genera il PDF della quadratura cassa giornaliera su una pagina A4.
-    Layout a due colonne affiancate per Scontrini e Fatture,
-    seguita dalla sezione Saldo Cassa.
-    """
     try:
         pdf = FPDF(orientation="P", unit="mm", format="A4")
         pdf.set_auto_page_break(auto=False)
@@ -451,15 +403,13 @@ def genera_pdf_quadratura(d: dict) -> bytes | None:
 
         BLUE  = (0, 80, 158)
         LGRAY = (235, 235, 235)
-        DGRAY = (180, 180, 180)
         BLACK = (0, 0, 0)
         WHITE = (255, 255, 255)
 
-        LM = 8    # left margin
-        PW = 194  # page width usable (210 - 2*8)
-        CW = 95   # column width for left/right panels
+        LM = 8
+        PW = 194
+        CW = 95
 
-        # ── HEADER ─────────────────────────────────────────────────────────
         pdf.set_fill_color(*BLUE)
         pdf.rect(0, 0, 210, 18, "F")
         pdf.set_text_color(*WHITE)
@@ -470,7 +420,6 @@ def genera_pdf_quadratura(d: dict) -> bytes | None:
         pdf.set_xy(LM, 11)
         pdf.cell(PW, 5, f"SEDE: {d.get('Sede','').upper()}", align="C")
 
-        # ── INFO ROW ───────────────────────────────────────────────────────
         pdf.set_text_color(*BLACK)
         pdf.set_fill_color(*LGRAY)
         pdf.set_font("helvetica", "B", 9)
@@ -485,7 +434,6 @@ def genera_pdf_quadratura(d: dict) -> bytes | None:
 
         y_after_info = pdf.get_y() + 3
 
-        # ── Helper: sezione bicolonna ───────────────────────────────────────
         def section_header(title: str, x: float, y: float, w: float):
             pdf.set_xy(x, y)
             pdf.set_fill_color(*BLUE)
@@ -503,7 +451,6 @@ def genera_pdf_quadratura(d: dict) -> bytes | None:
             pdf.set_font("helvetica", "B" if fill else "", 7)
             pdf.cell(vw, 5.5, _fmt(val), 1, 0, "R", fill)
 
-        # ── SCONTRINI FISCALI (colonna sinistra) ───────────────────────────
         x_left  = LM
         x_right = LM + CW + 4
         y_cur   = y_after_info
@@ -522,8 +469,7 @@ def genera_pdf_quadratura(d: dict) -> bytes | None:
             ("Groupon",     d.get("Sc_Groupon",     0.0)),
             ("Gympass",     d.get("Sc_Gympass",     0.0)),
             ("Amex",        d.get("Sc_Amex",        0.0)),
-            (f"Altro ({d.get('Sc_Altro_Desc','')[:12]})",
-                            d.get("Sc_Altro",       0.0)),
+            (f"Altro ({d.get('Sc_Altro_Desc','')[:12]})", d.get("Sc_Altro", 0.0)),
         ]
         fatture_rows = [
             ("Bancomat",    d.get("Ft_Bancomat",    0.0)),
@@ -536,8 +482,7 @@ def genera_pdf_quadratura(d: dict) -> bytes | None:
             ("Fitprime",    d.get("Ft_Fitprime",    0.0)),
             ("Amex",        d.get("Ft_Amex",        0.0)),
             ("Aquatime P/T",d.get("Ft_Aquatime",    0.0)),
-            (f"Altro ({d.get('Ft_Altro_Desc','')[:12]})",
-                            d.get("Ft_Altro",       0.0)),
+            (f"Altro ({d.get('Ft_Altro_Desc','')[:12]})", d.get("Ft_Altro", 0.0)),
         ]
 
         max_rows = max(len(scontrini_rows), len(fatture_rows))
@@ -548,12 +493,10 @@ def genera_pdf_quadratura(d: dict) -> bytes | None:
                 payment_row(fatture_rows[i][0], fatture_rows[i][1], x_right, y_cur)
             y_cur += 5.5
 
-        # Totali sezione
         payment_row("TOTALE SCONTRINI", d["Tot_Scontrini"], x_left,  y_cur, fill=True)
         payment_row("TOTALE FATTURE",   d["Tot_Fatture"],   x_right, y_cur, fill=True)
         y_cur += 5.5 + 4
 
-        # ── TOTALE GENERALE ────────────────────────────────────────────────
         pdf.set_xy(LM, y_cur)
         pdf.set_fill_color(*BLUE)
         pdf.set_text_color(*WHITE)
@@ -563,7 +506,6 @@ def genera_pdf_quadratura(d: dict) -> bytes | None:
         pdf.set_text_color(*BLACK)
         y_cur = pdf.get_y() + 3
 
-        # ── SOSPESO E RICONCILIAZIONE BOOKER ───────────────────────────────
         pdf.set_xy(LM, y_cur)
         pdf.set_fill_color(*LGRAY)
         pdf.set_font("helvetica", "B", 8)
@@ -595,7 +537,6 @@ def genera_pdf_quadratura(d: dict) -> bytes | None:
         pdf.set_text_color(*BLACK)
         y_cur = pdf.get_y() + 3
 
-        # ── ALTRI SERVIZI / FATTURE ─────────────────────────────────────────
         pdf.set_xy(LM, y_cur)
         pdf.set_fill_color(*LGRAY)
         pdf.set_font("helvetica", "B", 8)
@@ -622,7 +563,6 @@ def genera_pdf_quadratura(d: dict) -> bytes | None:
         pdf.cell(as_col, 6, _fmt(d.get("AS_Totale", 0.0)),  1, 1, "C", False)
         y_cur = pdf.get_y() + 3
 
-        # ── SALDO CASSA CONTANTI ───────────────────────────────────────────
         pdf.set_xy(LM, y_cur)
         pdf.set_fill_color(*BLUE)
         pdf.set_text_color(*WHITE)
@@ -631,8 +571,8 @@ def genera_pdf_quadratura(d: dict) -> bytes | None:
         pdf.set_text_color(*BLACK)
         y_cur = pdf.get_y()
 
-        LW_SALDO = 110  # label width
-        VW_SALDO = PW - LW_SALDO  # value width
+        LW_SALDO = 110
+        VW_SALDO = PW - LW_SALDO
 
         def saldo_row(label: str, val, bold_val: bool = False,
                       fill_color=None, text_color=BLACK):
@@ -659,7 +599,6 @@ def genera_pdf_quadratura(d: dict) -> bytes | None:
         saldo_row("(-) Versamento in Banca",               d.get("Versamento_Banca",  0.0))
         saldo_row("(-) Prelievo Amministratore",           d.get("Prelievo_Admin",    0.0))
 
-        # Saldo Finale — riga evidenziata
         pdf.set_xy(LM, y_cur)
         pdf.set_fill_color(*BLUE)
         pdf.set_text_color(*WHITE)
@@ -668,7 +607,6 @@ def genera_pdf_quadratura(d: dict) -> bytes | None:
         pdf.cell(VW_SALDO, 8, _fmt(d["Saldo_Finale"]), 1, 1, "R", True)
         y_cur = pdf.get_y() + 4
 
-        # ── NOTE ───────────────────────────────────────────────────────
         nota = str(d.get("Note", "")).strip()
         if nota:
             pdf.set_xy(LM, y_cur)
@@ -690,481 +628,27 @@ def genera_pdf_quadratura(d: dict) -> bytes | None:
         st.error(f"Errore generazione PDF quadratura: {e}")
         return None
 
-# ---------------------------------------------------------------------------
-# FORM QUADRATURA CASSA
-# ---------------------------------------------------------------------------
-def render_form_quadratura(sede: str) -> None:
-    """Pagina quadratura cassa con tab: Nuova / Cerca / Rivedi."""
-
-    if st.button("← Torna alla Home"):
-        # Pulisce le chiavi di conferma cancellazione orfane
-        for k in list(st.session_state.keys()):
-            if k.startswith("confirm_del_"):
-                del st.session_state[k]
-        st.session_state.pagina = "home"
-        st.rerun()
-
-    st.subheader(f"📋 Quadratura Cassa — {sede}")
-
-    tab_nuova, tab_cerca, tab_rivedi = st.tabs([
-        "➕ Nuova Quadratura",
-        "🔍 Cerca per Giorno",
-        "📋 Rivedi / Cancella",
-    ])
-
-    # =========================================================================
-    # TAB 1 — NUOVA QUADRATURA
-    # =========================================================================
-    with tab_nuova:
-
-        if "qfid" not in st.session_state:
-            st.session_state.qfid = 0
-        qfid = st.session_state.qfid
-
-        if f"saldo_init_loaded_{sede}_{qfid}" not in st.session_state:
-            st.session_state[f"saldo_init_loaded_{sede}_{qfid}"] = get_last_saldo_iniziale(sede)
-        saldo_precedente = st.session_state[f"saldo_init_loaded_{sede}_{qfid}"]
-
-        with st.container(border=True):
-
-            # ── INTESTAZIONE ─────────────────────────────────────────────
-            st.markdown("**📅 Intestazione**")
-            c1, c2 = st.columns(2)
-            data_q = c1.date_input("Data *", value=datetime.today(), format="DD/MM/YYYY",
-                                   key=f"qdata_{qfid}")
-            OPERATORI = [
-                "Barbara Iorio", "Barbara Pasqualini", "Daniela Bissieres",
-                "Francesca Ionta", "Jacopo Vendetti", "Raffaele Picinni",
-                "Stefano Lampis", "Sofia Amore",
-                "Gianluca Nania", "Altro..."
-            ]
-            op_sel = c2.selectbox("Operatore *", OPERATORI, index=None,
-                                  placeholder="Scegli operatore...", key=f"qop_sel_{qfid}")
-            operatore = ""
-            if op_sel == "Altro...":
-                operatore = st.text_input("Specificare operatore *",
-                                          key=f"qop_txt_{qfid}", max_chars=MAX_INPUT_LEN)
-            elif op_sel:
-                operatore = op_sel
-
-            st.divider()
-
-            # ── SCONTRINI FISCALI ─────────────────────────────────────────
-            st.markdown("**🧾 Scontrini Fiscali**")
-            cs1, cs2, cs3, cs4, cs5 = st.columns(5)
-            sc_bancomat  = cs1.text_input("Bancomat",   key=f"sc_bk_{qfid}", placeholder="0.00")
-            sc_visa      = cs2.text_input("Visa",       key=f"sc_vs_{qfid}", placeholder="0.00")
-            sc_master    = cs3.text_input("Mastercard", key=f"sc_mc_{qfid}", placeholder="0.00")
-            sc_contanti  = cs4.text_input("Contanti",   key=f"sc_ct_{qfid}", placeholder="0.00")
-            sc_bonifico  = cs5.text_input("Bonifico",   key=f"sc_bn_{qfid}", placeholder="0.00")
-
-            cs6, cs7, cs8, cs9, cs10 = st.columns(5)
-            sc_assegno   = cs6.text_input("Assegno",   key=f"sc_as_{qfid}", placeholder="0.00")
-            sc_groupon   = cs7.text_input("Groupon",   key=f"sc_gp_{qfid}", placeholder="0.00")
-            sc_gympass   = cs8.text_input("Gympass",   key=f"sc_gym_{qfid}", placeholder="0.00")
-            sc_amex      = cs9.text_input("Amex",      key=f"sc_amx_{qfid}", placeholder="0.00")
-            sc_altro     = cs10.text_input("Altro",    key=f"sc_alt_{qfid}", placeholder="0.00")
-            sc_altro_desc = st.text_input("Specificare Altro Scontrini",
-                                          key=f"sc_altd_{qfid}", max_chars=50)
-
-            tot_sc = round(_nv(sc_bancomat)+_nv(sc_visa)+_nv(sc_master)+_nv(sc_contanti)+_nv(sc_bonifico)+
-                           _nv(sc_assegno)+_nv(sc_groupon)+_nv(sc_gympass)+_nv(sc_amex)+_nv(sc_altro), 2)
-            st.info(f"**Totale Scontrini: {_fmt(tot_sc)}**")
-
-            st.divider()
-
-            # ── FATTURE ───────────────────────────────────────────────────
-            st.markdown("**📄 Fatture**")
-            cf1, cf2, cf3, cf4, cf5 = st.columns(5)
-            ft_bancomat  = cf1.text_input("Bancomat",    key=f"ft_bk_{qfid}", placeholder="0.00")
-            ft_visa      = cf2.text_input("Visa",        key=f"ft_vs_{qfid}", placeholder="0.00")
-            ft_master    = cf3.text_input("Mastercard",  key=f"ft_mc_{qfid}", placeholder="0.00")
-            ft_contanti  = cf4.text_input("Contanti",    key=f"ft_ct_{qfid}", placeholder="0.00")
-            ft_bonifico  = cf5.text_input("Bonifico",    key=f"ft_bn_{qfid}", placeholder="0.00")
-
-            cf6, cf7, cf8, cf9, cf10, cf11 = st.columns(6)
-            ft_assegno   = cf6.text_input("Assegno",    key=f"ft_as_{qfid}", placeholder="0.00")
-            ft_groupon   = cf7.text_input("Groupon",    key=f"ft_gp_{qfid}", placeholder="0.00")
-            ft_fitprime  = cf8.text_input("Fitprime",   key=f"ft_fp_{qfid}", placeholder="0.00")
-            ft_amex      = cf9.text_input("Amex",       key=f"ft_amx_{qfid}", placeholder="0.00")
-            ft_aquatime  = cf10.text_input("Aquatime",  key=f"ft_aq_{qfid}", placeholder="0.00")
-            ft_altro     = cf11.text_input("Altro",     key=f"ft_alt_{qfid}", placeholder="0.00")
-            ft_altro_desc = st.text_input("Specificare Altro Fatture",
-                                          key=f"ft_altd_{qfid}", max_chars=50)
-
-            tot_ft = round(_nv(ft_bancomat)+_nv(ft_visa)+_nv(ft_master)+_nv(ft_contanti)+_nv(ft_bonifico)+
-                           _nv(ft_assegno)+_nv(ft_groupon)+_nv(ft_fitprime)+_nv(ft_amex)+_nv(ft_aquatime)+_nv(ft_altro), 2)
-            st.info(f"**Totale Fatture: {_fmt(tot_ft)}**")
-
-            st.divider()
-
-            # ── SOSPESO E RICONCILIAZIONE BOOKER ─────────────────────────
-            st.markdown("**🔄 Riconciliazione Booker**")
-            tot_gen_live = round(tot_sc + tot_ft, 2)
-            rb1, rb2 = st.columns(2)
-            sospeso = rb1.text_input(
-                "Sospeso (K15)", key=f"q_sosp_{qfid}", placeholder="0.00",
-                help="Pagamenti sospesi/differiti da riconciliare con il sistema Booker"
-            )
-            sospeso_booker = round(tot_gen_live + _nv(sospeso), 2)
-            rb2.metric(
-                "Sospeso + Totale Booker (O15)",
-                _fmt(sospeso_booker),
-                help="Calcolato: Totale Generale + Sospeso (formula O15 = F15+K15)"
-            )
-
-            st.divider()
-
-            # ── ALTRI SERVIZI / FATTURE ───────────────────────────────────
-            st.markdown("**🛎️ Altri Servizi / Fatture**")
-            as1, as2, as3 = st.columns(3)
-            as_altro    = as1.text_input("Altro",    key=f"q_asa_{qfid}", placeholder="0.00")
-            as_aquatime = as2.text_input("Aquatime", key=f"q_asq_{qfid}", placeholder="0.00")
-            as_totale   = round(_nv(as_altro) + _nv(as_aquatime), 2)
-            as3.metric("Totale Altri Servizi", _fmt(as_totale))
-
-            st.divider()
-
-            # ── SALDO CASSA CONTANTI ──────────────────────────────────────
-            st.markdown("**💵 Saldo Cassa Contanti**")
-            cs_col1, cs_col2 = st.columns(2)
-            saldo_iniziale = cs_col1.text_input(
-                "Saldo Iniziale Cassa (dal giorno precedente) *",
-                value=str(saldo_precedente) if saldo_precedente else "",
-                key=f"q_siniz_{qfid}",
-                placeholder="0.00",
-                help="Pre-compilato con il saldo finale del giorno precedente. Modificabile."
-            )
-            incasso_contanti = round(_nv(sc_contanti) + _nv(ft_contanti), 2)
-            cs_col2.metric("Incasso Contanti del giorno", _fmt(incasso_contanti),
-                           help="Calcolato automaticamente: Contanti Scontrini + Contanti Fatture")
-
-            cp1, cp2, cp3 = st.columns(3)
-            pag1 = cp1.text_input("Pagamento 1 (€)", key=f"q_p1_{qfid}", placeholder="0.00")
-            pag2 = cp2.text_input("Pagamento 2 (€)", key=f"q_p2_{qfid}", placeholder="0.00")
-            pag3 = cp3.text_input("Pagamento 3 (€)", key=f"q_p3_{qfid}", placeholder="0.00")
-
-            cn1, cn2, cn3 = st.columns(3)
-            note_pag1 = cn1.text_input("Descrizione Pag. 1", key=f"q_n1_{qfid}", max_chars=50)
-            note_pag2 = cn2.text_input("Descrizione Pag. 2", key=f"q_n2_{qfid}", max_chars=50)
-            note_pag3 = cn3.text_input("Descrizione Pag. 3", key=f"q_n3_{qfid}", max_chars=50)
-
-            cv1, cv2 = st.columns(2)
-            versamento = cv1.text_input("Versamento in Banca (€)", key=f"q_vb_{qfid}", placeholder="0.00")
-            prelievo   = cv2.text_input("Prelievo Amministratore (€)", key=f"q_pa_{qfid}", placeholder="0.00")
-
-            saldo_finale = round(_nv(saldo_iniziale) + incasso_contanti
-                                 - _nv(pag1) - _nv(pag2) - _nv(pag3)
-                                 - _nv(versamento) - _nv(prelievo), 2)
-            tot_gen = round(tot_sc + tot_ft, 2)
-
-            st.divider()
-
-            # ── NOTE ──────────────────────────────────────────────────────
-            note_q = st.text_area("Note", key=f"q_note_{qfid}", max_chars=256,
-                                  placeholder="Note aggiuntive (max 256 caratteri)...")
-
-            st.divider()
-
-            # ── RIEPILOGO LIVE ────────────────────────────────────────────
-            r1, r2, r3 = st.columns(3)
-            r1.metric("Totale Generale",      _fmt(tot_gen))
-            r2.metric("Incasso Contanti",      _fmt(incasso_contanti))
-            r3.metric("💰 Saldo Finale Cassa", _fmt(saldo_finale))
-
-            # ── PULSANTE SALVA ────────────────────────────────────────────
-            _, col_btn, _ = st.columns([2, 1, 2])
-            if col_btn.button("💾 Salva e genera PDF", use_container_width=True):
-
-                errori = []
-                if not data_q: errori.append("Data")
-                if not op_sel:
-                    errori.append("Operatore (nessuna selezione)")
-                elif op_sel == "Altro..." and not operatore:
-                    errori.append("Operatore (hai scelto 'Altro...' ma non hai specificato il nome)")
-
-                if errori:
-                    st.error(f"Compila i campi obbligatori: {', '.join(errori)}")
-                else:
-                    inp = {
-                        "Data":      data_q.strftime("%d/%m/%Y"),
-                        "Sede":      sede,
-                        "Operatore": sanifica(operatore),
-                        "Sc_Bancomat":   _nv(sc_bancomat),  "Sc_Visa":     _nv(sc_visa),
-                        "Sc_Mastercard": _nv(sc_master),    "Sc_Contanti": _nv(sc_contanti),
-                        "Sc_Bonifico":   _nv(sc_bonifico),  "Sc_Assegno":  _nv(sc_assegno),
-                        "Sc_Groupon":    _nv(sc_groupon),   "Sc_Gympass":  _nv(sc_gympass),
-                        "Sc_Amex":       _nv(sc_amex),      "Sc_Altro":    _nv(sc_altro),
-                        "Sc_Altro_Desc": sanifica(sc_altro_desc),
-                        "Ft_Bancomat":   _nv(ft_bancomat),  "Ft_Visa":     _nv(ft_visa),
-                        "Ft_Mastercard": _nv(ft_master),    "Ft_Contanti": _nv(ft_contanti),
-                        "Ft_Bonifico":   _nv(ft_bonifico),  "Ft_Assegno":  _nv(ft_assegno),
-                        "Ft_Groupon":    _nv(ft_groupon),   "Ft_Fitprime": _nv(ft_fitprime),
-                        "Ft_Amex":       _nv(ft_amex),      "Ft_Aquatime": _nv(ft_aquatime),
-                        "Ft_Altro":      _nv(ft_altro),     "Ft_Altro_Desc": sanifica(ft_altro_desc),
-                        "Sospeso":       _nv(sospeso),
-                        "AS_Altro":      _nv(as_altro),
-                        "AS_Aquatime":   _nv(as_aquatime),
-                        "Saldo_Iniziale": _nv(saldo_iniziale),
-                        "Pag1": _nv(pag1), "Note_Pag1": sanifica(note_pag1),
-                        "Pag2": _nv(pag2), "Note_Pag2": sanifica(note_pag2),
-                        "Pag3": _nv(pag3), "Note_Pag3": sanifica(note_pag3),
-                        "Versamento_Banca": _nv(versamento),
-                        "Prelievo_Admin":   _nv(prelievo),
-                        "Note": sanifica(note_q),
-                    }
-                    dati = calcola_quadratura(inp)
-
-                    with st.spinner("Salvataggio e generazione PDF in corso..."):
-                        try:
-                            ws  = get_or_create_quadrature_sheet()
-                            riga = [dati.get(col, "") for col in QUADRATURE_HEADERS]
-                            ok = _retry(ws.append_row, riga)
-
-                            if ok:
-                                pdf_bytes = genera_pdf_quadratura(dati)
-                                nome_file = (
-                                    f"{sede.replace(' ', '_')}_"
-                                    f"{data_q.strftime('%d-%m-%Y')}.pdf"
-                                )
-                                st.success("✅ Dati salvati correttamente!")
-                                if pdf_bytes:
-                                    st.download_button(
-                                        "📥 Scarica PDF Quadratura",
-                                        pdf_bytes, nome_file,
-                                        "application/pdf",
-                                        use_container_width=True
-                                    )
-                                st.session_state.qfid += 1
-                                chiave_saldo = f"saldo_init_loaded_{sede}_{qfid}"
-                                if chiave_saldo in st.session_state:
-                                    del st.session_state[chiave_saldo]
-                                # Invalida cache quadrature per questa sede
-                                fetch_quadrature_data.clear()
-                            else:
-                                st.error("❌ Salvataggio fallito. Riprova.")
-                        except Exception as e:
-                            logger.error("Errore salvataggio quadratura: %s", e)
-                            st.error(f"Errore: {e}")
-
-    # =========================================================================
-    # TAB 2 — CERCA PER GIORNO
-    # =========================================================================
-    with tab_cerca:
-        st.markdown("**Seleziona una data per cercare la quadratura di quel giorno.**")
-        data_cerca = st.date_input("Data da cercare", value=datetime.today(),
-                                   format="DD/MM/YYYY", key="qcerca_data")
-
-        if st.button("🔍 Cerca", key="btn_cerca_quad", use_container_width=False):
-            with st.spinner("Ricerca in corso..."):
-                records = fetch_quadrature_data(sede)
-                data_str = data_cerca.strftime("%d/%m/%Y")
-                trovati  = [r for r in records if str(r.get("Data", "")).strip() == data_str]
-
-            if not trovati:
-                st.warning(f"Nessuna quadratura trovata per {data_str} — {sede}.")
-            else:
-                for r in trovati:
-                    with st.container(border=True):
-                        st.markdown(f"**Data:** {r.get('Data','')} | **Operatore:** {r.get('Operatore','')} | **Sede:** {r.get('Sede','')}")
-
-                        col_a, col_b, col_c = st.columns(3)
-                        col_a.metric("Totale Scontrini", _fmt(force_numeric(r.get("Tot_Scontrini", 0))))
-                        col_b.metric("Totale Fatture",   _fmt(force_numeric(r.get("Tot_Fatture", 0))))
-                        col_c.metric("Totale Generale",  _fmt(force_numeric(r.get("Tot_Generale", 0))))
-
-                        col_d, col_e = st.columns(2)
-                        col_d.metric("Saldo Iniziale", _fmt(force_numeric(r.get("Saldo_Iniziale", 0))))
-                        col_e.metric("Saldo Finale",   _fmt(force_numeric(r.get("Saldo_Finale", 0))))
-
-                        if r.get("Note"):
-                            st.info(f"📝 Note: {r.get('Note')}")
-
-                        # Rigenera PDF
-                        pdf_bytes = genera_pdf_quadratura(r)
-                        if pdf_bytes:
-                            nome_file = (
-                                f"{sede.replace(' ', '_')}_"
-                                f"{data_cerca.strftime('%d-%m-%Y')}.pdf"
-                            )
-                            st.download_button(
-                                "📥 Scarica PDF",
-                                pdf_bytes, nome_file,
-                                "application/pdf",
-                                key=f"dl_cerca_{r.get('SHEET_ROW', 0)}",
-                                use_container_width=True
-                            )
-
-    # =========================================================================
-    # TAB 3 — RIVEDI / CANCELLA
-    # =========================================================================
-    with tab_rivedi:
-        st.markdown("**Ultimi 30 giorni di quadrature per questa sede.**")
-
-        if st.button("🔄 Aggiorna lista", key="btn_aggiorna_rivedi"):
-            st.rerun()
-
-        with st.spinner("Caricamento..."):
-            records_tutti = fetch_quadrature_data(sede)
-
-        limite = datetime.now() - timedelta(days=30)
-        records_recenti = []
-        for r in records_tutti:
-            try:
-                d = datetime.strptime(str(r.get("Data", "")).strip(), "%d/%m/%Y")
-                if d >= limite:
-                    records_recenti.append(r)
-            except ValueError:
-                pass
-        records_recenti.sort(key=lambda x: datetime.strptime(x.get("Data","01/01/2000"), "%d/%m/%Y"), reverse=True)
-
-        if not records_recenti:
-            st.info("Nessuna quadratura negli ultimi 30 giorni.")
-        else:
-            for r in records_recenti:
-                label = f"{r.get('Data','')} — {r.get('Operatore','')} — Tot. {_fmt(force_numeric(r.get('Tot_Generale',0)))}"
-                with st.expander(label):
-                    col_a, col_b, col_c = st.columns(3)
-                    col_a.metric("Tot. Scontrini", _fmt(force_numeric(r.get("Tot_Scontrini", 0))))
-                    col_b.metric("Tot. Fatture",   _fmt(force_numeric(r.get("Tot_Fatture", 0))))
-                    col_c.metric("Tot. Generale",  _fmt(force_numeric(r.get("Tot_Generale", 0))))
-
-                    col_d, col_e = st.columns(2)
-                    col_d.metric("Saldo Iniziale", _fmt(force_numeric(r.get("Saldo_Iniziale", 0))))
-                    col_e.metric("Saldo Finale",   _fmt(force_numeric(r.get("Saldo_Finale", 0))))
-
-                    if r.get("Note"):
-                        st.info(f"📝 Note: {r.get('Note')}")
-
-                    # Download PDF
-                    pdf_bytes = genera_pdf_quadratura(r)
-                    row_id = r.get("SHEET_ROW", 0)
-                    if pdf_bytes:
-                        data_label = str(r.get("Data","")).replace("/","-")
-                        st.download_button(
-                            "📥 Scarica PDF",
-                            pdf_bytes,
-                            f"{sede.replace(' ','_')}_{data_label}.pdf",
-                            "application/pdf",
-                            key=f"dl_rivedi_{row_id}",
-                            use_container_width=True
-                        )
-
-                    # Cancellazione con doppia conferma
-                    st.warning("⚠️ Zona pericolosa — la cancellazione e' irreversibile.")
-                    key_confirm = f"confirm_del_{row_id}"
-                    if not st.session_state.get(key_confirm, False):
-                        if st.button("🗑️ Elimina questa quadratura",
-                                     key=f"btn_del1_{row_id}", use_container_width=True):
-                            st.session_state[key_confirm] = True
-                            st.rerun()
-                    else:
-                        st.error(f"Confermi l'eliminazione di **{r.get('Data','')} — {r.get('Operatore','')}**?")
-                        col_si, col_no = st.columns(2)
-                        if col_si.button("✅ Si, elimina", key=f"btn_del_ok_{row_id}",
-                                         use_container_width=True):
-                            with st.spinner("Eliminazione in corso..."):
-                                ws_del = get_or_create_quadrature_sheet()
-                                ok = _retry(ws_del.delete_rows, row_id)
-                            if ok:
-                                st.session_state[key_confirm] = False
-                                fetch_quadrature_data.clear()
-                                st.success("✅ Quadratura eliminata.")
-                                st.rerun()
-                            else:
-                                st.error("❌ Eliminazione fallita. Riprova.")
-                        if col_no.button("❌ Annulla", key=f"btn_del_no_{row_id}",
-                                         use_container_width=True):
-                            st.session_state[key_confirm] = False
-                            st.rerun()
-
 
 # ===========================================================================
-# APP PRINCIPALE
+# SEZIONI / PAGINE DEDICATE
 # ===========================================================================
-check_auth()
 
-# Inizializza navigazione
-if "pagina" not in st.session_state:
-    st.session_state.pagina = "home"
-
-# ── ROUTING ────────────────────────────────────────────────────────────────
-if st.session_state.pagina in ("quad_Prati", "quad_Corso Trieste"):
-    check_auth()   # ← verifica auth anche sulle pagine interne
-    sede_attiva = "Prati" if st.session_state.pagina == "quad_Prati" else "Corso Trieste"
-    render_form_quadratura(sede_attiva)
-    st.stop()
-
-# ── HOME PAGE ──────────────────────────────────────────────────────────────
-try:
-    try:
-        dati_raw = fetch_all_data(ID_FOGLIO)
-    except Exception as e:
-        logger.error("Errore fetch dati: %s", e)
-        st.error(f"Impossibile caricare i dati dal foglio: {e}")
-        st.stop()
-
-    df_norm = get_df_normalizzato(dati_raw)
-
-    # ── 1. LOGO ──────────────────────────────────────────────────────────
-    _, c_c, _ = st.columns([1, 2, 1])
-    with c_c:
-        if os.path.exists("logo.png"):
-            st.image("logo.png", use_container_width=True)
-        else:
-            st.title("AQUATIME")
-
-    # ── 2. PULSANTI QUADRATURA CASSA ─────────────────────────────────────
-    st.divider()
-    st.subheader("📊 Quadratura Cassa Giornaliera")
-    qc1, qc2 = st.columns(2)
-    if qc1.button("🏛️ Quadratura Prati",        use_container_width=True):
-        st.session_state.pagina = "quad_Prati"
+def render_header_home_con_crm_lead():
+    """Intestazione del pannello centrale con i due pulsanti rapidi CRM e LEAD."""
+    c_crm, c_lead = st.columns(2)
+    if c_crm.button("🗂️ CRM", use_container_width=True, type="primary"):
+        st.session_state.pagina = "crm"
         st.rerun()
-    if qc2.button("🏛️ Quadratura Corso Trieste", use_container_width=True):
-        st.session_state.pagina = "quad_Corso Trieste"
+    if c_lead.button("🎯 LEAD", use_container_width=True, type="primary"):
+        st.session_state.pagina = "lead"
         st.rerun()
-
-    # ── 3. RICERCA E REPORT PDF ──────────────────────────────────────────
     st.divider()
-    with st.expander("🔍 **RICERCA ATLETA E REPORT PDF**", expanded=True):
-        col1, col2 = st.columns(2)
-        n_input = col1.text_input("Filtra Nome",    key="src_n", max_chars=MAX_INPUT_LEN)
-        c_input = col2.text_input("Filtra Cognome", key="src_c", max_chars=MAX_INPUT_LEN)
 
-        if (n_input or c_input) and dati_raw:
-            mask = (
-                df_norm["Nome"].astype(str).str.contains(n_input, case=False, na=False, regex=False)
-                & df_norm["Cognome"].astype(str).str.contains(c_input, case=False, na=False, regex=False)
-            )
-            res = df_norm[mask].copy()
 
-            if not res.empty:
-                c_data_col = get_exact_col(res.columns, "DATA")
-                if c_data_col:
-                    res[c_data_col] = pd.to_datetime(res[c_data_col], dayfirst=True, errors="coerce")
-                    res = res.sort_values(c_data_col, ascending=False)
+def render_nuova_sessione():
+    """Pannello centrale principale: Nuova Sessione + Pulsanti CRM e LEAD."""
+    render_header_home_con_crm_lead()
 
-                df_view    = filtra_privacy(res)
-                df_display = df_view.copy()
-                if c_data_col and c_data_col in df_display.columns:
-                    df_display[c_data_col] = df_display[c_data_col].dt.strftime("%d/%m/%Y")
-
-                st.dataframe(df_display, use_container_width=True)
-
-                nome_file_pdf = f"Report_{datetime.now():%d%m%Y}_{n_input}_{c_input}.pdf".replace(" ", "_")
-                pdf_out = generate_pdf(df_view, f"{n_input} {c_input}")
-                if pdf_out:
-                    st.download_button(
-                        "📥 Scarica Report PDF", pdf_out,
-                        nome_file_pdf, "application/pdf",
-                        use_container_width=True
-                    )
-            else:
-                st.warning("Nessun atleta trovato.")
-
-    # ── 4. NUOVA SESSIONE WORKOUT ────────────────────────────────────────
-    st.divider()
     st.subheader("📝 Nuova Sessione")
 
     if "form_id" not in st.session_state:
@@ -1280,214 +764,774 @@ try:
                         logger.error("Errore salvataggio: %s", e)
                         st.error(f"Errore durante il salvataggio: {e}")
 
-    # ── 5. ARCHIVIO RECENTE E CANCELLAZIONE ─────────────────────────────
-    st.divider()
-    st.subheader("📊 Archivio Recente (30gg)")
 
-    if dati_raw:
-        c_data_g = get_exact_col(df_norm.columns, "DATA")
+def render_form_quadratura(sede: str) -> None:
+    """Pagina quadratura cassa con tab: Nuova / Cerca / Rivedi."""
+    st.subheader(f"📋 Quadratura Cassa — {sede}")
 
-        if c_data_g:
-            df_glob = df_norm.copy()
-            df_glob[c_data_g] = pd.to_datetime(df_glob[c_data_g], dayfirst=True, errors="coerce")
-            limite     = datetime.now() - timedelta(days=30)
-            df_recenti = df_glob[df_glob[c_data_g] >= limite].copy().sort_values(c_data_g, ascending=False)
+    tab_nuova, tab_cerca, tab_rivedi = st.tabs([
+        "➕ Nuova Quadratura",
+        "🔍 Cerca per Giorno",
+        "📋 Rivedi / Cancella",
+    ])
 
-            if not df_recenti.empty:
-                df_rec_disp = filtra_privacy(df_recenti).copy()
-                df_rec_disp[c_data_g] = df_rec_disp[c_data_g].dt.strftime("%d/%m/%Y")
-                st.dataframe(df_rec_disp, use_container_width=True)
+    with tab_nuova:
+        if "qfid" not in st.session_state:
+            st.session_state.qfid = 0
+        qfid = st.session_state.qfid
 
-                # ── MODIFICA RIGA ─────────────────────────────────────────
-                with st.expander("✏️ Modifica una riga dall'archivio"):
-                    righe_mod = [
-                        {
-                            "label":      f"{r[c_data_g].strftime('%d/%m/%Y')} — {r['Nome']} {r['Cognome']}",
-                            "row_number": r["GOOGLE_SHEET_ROW"],
-                        }
-                        for _, r in df_recenti.iterrows()
-                    ]
+        if f"saldo_init_loaded_{sede}_{qfid}" not in st.session_state:
+            st.session_state[f"saldo_init_loaded_{sede}_{qfid}"] = get_last_saldo_iniziale(sede)
+        saldo_precedente = st.session_state[f"saldo_init_loaded_{sede}_{qfid}"]
 
-                    mod_idx = st.selectbox(
-                        "Seleziona la sessione da modificare:",
-                        range(len(righe_mod)),
-                        format_func=lambda i: righe_mod[i]["label"],
-                        index=None,
-                        key="sel_modifica"
-                    )
+        with st.container(border=True):
+            st.markdown("**📅 Intestazione**")
+            c1, c2 = st.columns(2)
+            data_q = c1.date_input("Data *", value=datetime.today(), format="DD/MM/YYYY",
+                                   key=f"qdata_{qfid}")
+            OPERATORI = [
+                "Barbara Iorio", "Barbara Pasqualini", "Daniela Bissieres",
+                "Francesca Ionta", "Jacopo Vendetti", "Raffaele Picinni",
+                "Stefano Lampis", "Sofia Amore",
+                "Gianluca Nania", "Altro..."
+            ]
+            op_sel = c2.selectbox("Operatore *", OPERATORI, index=None,
+                                  placeholder="Scegli operatore...", key=f"qop_sel_{qfid}")
+            operatore = ""
+            if op_sel == "Altro...":
+                operatore = st.text_input("Specificare operatore *",
+                                          key=f"qop_txt_{qfid}", max_chars=MAX_INPUT_LEN)
+            elif op_sel:
+                operatore = op_sel
 
-                    if mod_idx is not None:
-                        row_number_mod = righe_mod[mod_idx]["row_number"]
-                        rows_list      = list(df_recenti.iterrows())
-                        _, r_cur       = rows_list[mod_idx]
-                        cols_rec       = df_recenti.columns.tolist()
+            st.divider()
 
-                        c_kmh_m  = get_exact_col(cols_rec, "KMH")
-                        c_km_m   = get_exact_col(cols_rec, "KM")
-                        c_cal_m  = get_exact_col(cols_rec, "CALORIE")
-                        c_prog_m = get_exact_col(cols_rec, "PROGRAMMA")
-                        c_liv_m  = get_exact_col(cols_rec, "LIVELLO")
-                        c_temp_m = get_exact_col(cols_rec, "TEMP")
-                        c_note_m = next((c for c in cols_rec if str(c).strip().upper() == "NOTE"), None)
-                        c_sede_m = next((c for c in cols_rec if "SEDE" in str(c).upper()), None)
-                        c_sess_m = next((c for c in cols_rec
-                                         if "SESS" in str(c).upper() or "DUR" in str(c).upper()), None)
+            st.markdown("**🧾 Scontrini Fiscali**")
+            cs1, cs2, cs3, cs4, cs5 = st.columns(5)
+            sc_bancomat  = cs1.text_input("Bancomat",   key=f"sc_bk_{qfid}", placeholder="0.00")
+            sc_visa      = cs2.text_input("Visa",       key=f"sc_vs_{qfid}", placeholder="0.00")
+            sc_master    = cs3.text_input("Mastercard", key=f"sc_mc_{qfid}", placeholder="0.00")
+            sc_contanti  = cs4.text_input("Contanti",   key=f"sc_ct_{qfid}", placeholder="0.00")
+            sc_bonifico  = cs5.text_input("Bonifico",   key=f"sc_bn_{qfid}", placeholder="0.00")
 
-                        cur_nome    = str(r_cur.get("Nome",    ""))
-                        cur_cognome = str(r_cur.get("Cognome", ""))
-                        cur_sede    = str(r_cur.get(c_sede_m,  "")) if c_sede_m else "Prati"
-                        cur_data_s  = str(r_cur.get(c_data_g,  ""))
-                        cur_sess    = str(r_cur.get(c_sess_m,  "")) if c_sess_m else ""
-                        cur_prog    = str(r_cur.get(c_prog_m,  "")) if c_prog_m else ""
-                        cur_liv     = str(r_cur.get(c_liv_m,   "")) if c_liv_m  else ""
-                        cur_kmh     = str(r_cur.get(c_kmh_m,   "")) if c_kmh_m  else ""
-                        cur_km      = str(r_cur.get(c_km_m,    "")) if c_km_m   else ""
-                        cur_cal     = str(r_cur.get(c_cal_m,   "")) if c_cal_m  else ""
-                        cur_temp    = str(r_cur.get(c_temp_m,  "")) if c_temp_m else ""
-                        cur_note    = str(r_cur.get(c_note_m,  "")) if c_note_m else ""
+            cs6, cs7, cs8, cs9, cs10 = st.columns(5)
+            sc_assegno   = cs6.text_input("Assegno",   key=f"sc_as_{qfid}", placeholder="0.00")
+            sc_groupon   = cs7.text_input("Groupon",   key=f"sc_gp_{qfid}", placeholder="0.00")
+            sc_gympass   = cs8.text_input("Gympass",   key=f"sc_gym_{qfid}", placeholder="0.00")
+            sc_amex      = cs9.text_input("Amex",      key=f"sc_amx_{qfid}", placeholder="0.00")
+            sc_altro     = cs10.text_input("Altro",    key=f"sc_alt_{qfid}", placeholder="0.00")
+            sc_altro_desc = st.text_input("Specificare Altro Scontrini",
+                                          key=f"sc_altd_{qfid}", max_chars=50)
 
+            tot_sc = round(_nv(sc_bancomat)+_nv(sc_visa)+_nv(sc_master)+_nv(sc_contanti)+_nv(sc_bonifico)+
+                           _nv(sc_assegno)+_nv(sc_groupon)+_nv(sc_gympass)+_nv(sc_amex)+_nv(sc_altro), 2)
+            st.info(f"**Totale Scontrini: {_fmt(tot_sc)}**")
+
+            st.divider()
+
+            st.markdown("**📄 Fatture**")
+            cf1, cf2, cf3, cf4, cf5 = st.columns(5)
+            ft_bancomat  = cf1.text_input("Bancomat",    key=f"ft_bk_{qfid}", placeholder="0.00")
+            ft_visa      = cf2.text_input("Visa",        key=f"ft_vs_{qfid}", placeholder="0.00")
+            ft_master    = cf3.text_input("Mastercard",  key=f"ft_mc_{qfid}", placeholder="0.00")
+            ft_contanti  = cf4.text_input("Contanti",    key=f"ft_ct_{qfid}", placeholder="0.00")
+            ft_bonifico  = cf5.text_input("Bonifico",    key=f"ft_bn_{qfid}", placeholder="0.00")
+
+            cf6, cf7, cf8, cf9, cf10, cf11 = st.columns(6)
+            ft_assegno   = cf6.text_input("Assegno",    key=f"ft_as_{qfid}", placeholder="0.00")
+            ft_groupon   = cf7.text_input("Groupon",    key=f"ft_gp_{qfid}", placeholder="0.00")
+            ft_fitprime  = cf8.text_input("Fitprime",   key=f"ft_fp_{qfid}", placeholder="0.00")
+            ft_amex      = cf9.text_input("Amex",       key=f"ft_amx_{qfid}", placeholder="0.00")
+            ft_aquatime  = cf10.text_input("Aquatime",  key=f"ft_aq_{qfid}", placeholder="0.00")
+            ft_altro     = cf11.text_input("Altro",     key=f"ft_alt_{qfid}", placeholder="0.00")
+            ft_altro_desc = st.text_input("Specificare Altro Fatture",
+                                          key=f"ft_altd_{qfid}", max_chars=50)
+
+            tot_ft = round(_nv(ft_bancomat)+_nv(ft_visa)+_nv(ft_master)+_nv(ft_contanti)+_nv(ft_bonifico)+
+                           _nv(ft_assegno)+_nv(ft_groupon)+_nv(ft_fitprime)+_nv(ft_amex)+_nv(ft_aquatime)+_nv(ft_altro), 2)
+            st.info(f"**Totale Fatture: {_fmt(tot_ft)}**")
+
+            st.divider()
+
+            st.markdown("**🔄 Riconciliazione Booker**")
+            tot_gen_live = round(tot_sc + tot_ft, 2)
+            rb1, rb2 = st.columns(2)
+            sospeso = rb1.text_input(
+                "Sospeso (K15)", key=f"q_sosp_{qfid}", placeholder="0.00",
+                help="Pagamenti sospesi/differiti da riconciliare con il sistema Booker"
+            )
+            sospeso_booker = round(tot_gen_live + _nv(sospeso), 2)
+            rb2.metric(
+                "Sospeso + Totale Booker (O15)",
+                _fmt(sospeso_booker),
+                help="Calcolato: Totale Generale + Sospeso (formula O15 = F15+K15)"
+            )
+
+            st.divider()
+
+            st.markdown("**🛎️ Altri Servizi / Fatture**")
+            as1, as2, as3 = st.columns(3)
+            as_altro    = as1.text_input("Altro",    key=f"q_asa_{qfid}", placeholder="0.00")
+            as_aquatime = as2.text_input("Aquatime", key=f"q_asq_{qfid}", placeholder="0.00")
+            as_totale   = round(_nv(as_altro) + _nv(as_aquatime), 2)
+            as3.metric("Totale Altri Servizi", _fmt(as_totale))
+
+            st.divider()
+
+            st.markdown("**💵 Saldo Cassa Contanti**")
+            cs_col1, cs_col2 = st.columns(2)
+            saldo_iniziale = cs_col1.text_input(
+                "Saldo Iniziale Cassa (dal giorno precedente) *",
+                value=str(saldo_precedente) if saldo_precedente else "",
+                key=f"q_siniz_{qfid}",
+                placeholder="0.00",
+                help="Pre-compilato con il saldo finale del giorno precedente. Modificabile."
+            )
+            incasso_contanti = round(_nv(sc_contanti) + _nv(ft_contanti), 2)
+            cs_col2.metric("Incasso Contanti del giorno", _fmt(incasso_contanti),
+                           help="Calcolato automaticamente: Contanti Scontrini + Contanti Fatture")
+
+            cp1, cp2, cp3 = st.columns(3)
+            pag1 = cp1.text_input("Pagamento 1 (€)", key=f"q_p1_{qfid}", placeholder="0.00")
+            pag2 = cp2.text_input("Pagamento 2 (€)", key=f"q_p2_{qfid}", placeholder="0.00")
+            pag3 = cp3.text_input("Pagamento 3 (€)", key=f"q_p3_{qfid}", placeholder="0.00")
+
+            cn1, cn2, cn3 = st.columns(3)
+            note_pag1 = cn1.text_input("Descrizione Pag. 1", key=f"q_n1_{qfid}", max_chars=50)
+            note_pag2 = cn2.text_input("Descrizione Pag. 2", key=f"q_n2_{qfid}", max_chars=50)
+            note_pag3 = cn3.text_input("Descrizione Pag. 3", key=f"q_n3_{qfid}", max_chars=50)
+
+            cv1, cv2 = st.columns(2)
+            versamento = cv1.text_input("Versamento in Banca (€)", key=f"q_vb_{qfid}", placeholder="0.00")
+            prelievo   = cv2.text_input("Prelievo Amministratore (€)", key=f"q_pa_{qfid}", placeholder="0.00")
+
+            saldo_finale = round(_nv(saldo_iniziale) + incasso_contanti
+                                 - _nv(pag1) - _nv(pag2) - _nv(pag3)
+                                 - _nv(versamento) - _nv(prelievo), 2)
+            tot_gen = round(tot_sc + tot_ft, 2)
+
+            st.divider()
+
+            note_q = st.text_area("Note", key=f"q_note_{qfid}", max_chars=256,
+                                  placeholder="Note aggiuntive (max 256 caratteri)...")
+
+            st.divider()
+
+            r1, r2, r3 = st.columns(3)
+            r1.metric("Totale Generale",      _fmt(tot_gen))
+            r2.metric("Incasso Contanti",      _fmt(incasso_contanti))
+            r3.metric("💰 Saldo Finale Cassa", _fmt(saldo_finale))
+
+            _, col_btn, _ = st.columns([2, 1, 2])
+            if col_btn.button("💾 Salva e genera PDF", use_container_width=True):
+
+                errori = []
+                if not data_q: errori.append("Data")
+                if not op_sel:
+                    errori.append("Operatore (nessuna selezione)")
+                elif op_sel == "Altro..." and not operatore:
+                    errori.append("Operatore (hai scelto 'Altro...' ma non hai specificato il nome)")
+
+                if errori:
+                    st.error(f"Compila i campi obbligatori: {', '.join(errori)}")
+                else:
+                    inp = {
+                        "Data":      data_q.strftime("%d/%m/%Y"),
+                        "Sede":      sede,
+                        "Operatore": sanifica(operatore),
+                        "Sc_Bancomat":   _nv(sc_bancomat),  "Sc_Visa":     _nv(sc_visa),
+                        "Sc_Mastercard": _nv(sc_master),    "Sc_Contanti": _nv(sc_contanti),
+                        "Sc_Bonifico":   _nv(sc_bonifico),  "Sc_Assegno":  _nv(sc_assegno),
+                        "Sc_Groupon":    _nv(sc_groupon),   "Sc_Gympass":  _nv(sc_gympass),
+                        "Sc_Amex":       _nv(sc_amex),      "Sc_Altro":    _nv(sc_altro),
+                        "Sc_Altro_Desc": sanifica(sc_altro_desc),
+                        "Ft_Bancomat":   _nv(ft_bancomat),  "Ft_Visa":     _nv(ft_visa),
+                        "Ft_Mastercard": _nv(ft_master),    "Ft_Contanti": _nv(ft_contanti),
+                        "Ft_Bonifico":   _nv(ft_bonifico),  "Ft_Assegno":  _nv(ft_assegno),
+                        "Ft_Groupon":    _nv(ft_groupon),   "Ft_Fitprime": _nv(ft_fitprime),
+                        "Ft_Amex":       _nv(ft_amex),      "Ft_Aquatime": _nv(ft_aquatime),
+                        "Ft_Altro":      _nv(ft_altro),     "Ft_Altro_Desc": sanifica(ft_altro_desc),
+                        "Sospeso":       _nv(sospeso),
+                        "AS_Altro":      _nv(as_altro),
+                        "AS_Aquatime":   _nv(as_aquatime),
+                        "Saldo_Iniziale": _nv(saldo_iniziale),
+                        "Pag1": _nv(pag1), "Note_Pag1": sanifica(note_pag1),
+                        "Pag2": _nv(pag2), "Note_Pag2": sanifica(note_pag2),
+                        "Pag3": _nv(pag3), "Note_Pag3": sanifica(note_pag3),
+                        "Versamento_Banca": _nv(versamento),
+                        "Prelievo_Admin":   _nv(prelievo),
+                        "Note": sanifica(note_q),
+                    }
+                    dati = calcola_quadratura(inp)
+
+                    with st.spinner("Salvataggio e generazione PDF in corso..."):
                         try:
-                            cur_date_val = datetime.strptime(cur_data_s.strip(), "%d/%m/%Y").date()
-                        except ValueError:
-                            cur_date_val = datetime.today().date()
+                            ws  = get_or_create_quadrature_sheet()
+                            riga = [dati.get(col, "") for col in QUADRATURE_HEADERS]
+                            ok = _retry(ws.append_row, riga)
 
-                        st.info(f"Stai modificando: **{cur_nome} {cur_cognome}** — {cur_data_s}")
+                            if ok:
+                                pdf_bytes = genera_pdf_quadratura(dati)
+                                nome_file = (
+                                    f"{sede.replace(' ', '_')}_"
+                                    f"{data_q.strftime('%d-%m-%Y')}.pdf"
+                                )
+                                st.success("✅ Dati salvati correttamente!")
+                                if pdf_bytes:
+                                    st.download_button(
+                                        "📥 Scarica PDF Quadratura",
+                                        pdf_bytes, nome_file,
+                                        "application/pdf",
+                                        use_container_width=True
+                                    )
+                                st.session_state.qfid += 1
+                                chiave_saldo = f"saldo_init_loaded_{sede}_{qfid}"
+                                if chiave_saldo in st.session_state:
+                                    del st.session_state[chiave_saldo]
+                                fetch_quadrature_data.clear()
+                            else:
+                                st.error("❌ Salvataggio fallito. Riprova.")
+                        except Exception as e:
+                            logger.error("Errore salvataggio quadratura: %s", e)
+                            st.error(f"Errore: {e}")
 
-                        with st.container(border=True):
-                            st.markdown("**Modifica i campi che vuoi aggiornare, poi clicca Salva Modifiche.**")
+    with tab_cerca:
+        st.markdown("**Seleziona una data per cercare la quadratura di quel giorno.**")
+        data_cerca = st.date_input("Data da cercare", value=datetime.today(),
+                                   format="DD/MM/YYYY", key="qcerca_data")
 
-                            m1, m2, m3 = st.columns(3)
-                            mod_nome    = m1.text_input("Nome *",    value=cur_nome,    key="mod_nome",    max_chars=MAX_INPUT_LEN)
-                            mod_cognome = m2.text_input("Cognome *", value=cur_cognome, key="mod_cognome", max_chars=MAX_INPUT_LEN)
-                            sedi_list   = ["Prati", "Corso Trieste"]
-                            mod_sede    = m3.selectbox(
-                                "Sede *", sedi_list,
-                                index=sedi_list.index(cur_sede) if cur_sede in sedi_list else 0,
-                                key="mod_sede"
+        if st.button("🔍 Cerca", key="btn_cerca_quad", use_container_width=False):
+            with st.spinner("Ricerca in corso..."):
+                records = fetch_quadrature_data(sede)
+                data_str = data_cerca.strftime("%d/%m/%Y")
+                trovati  = [r for r in records if str(r.get("Data", "")).strip() == data_str]
+
+            if not trovati:
+                st.warning(f"Nessuna quadratura trovata per {data_str} — {sede}.")
+            else:
+                for r in trovati:
+                    with st.container(border=True):
+                        st.markdown(f"**Data:** {r.get('Data','')} | **Operatore:** {r.get('Operatore','')} | **Sede:** {r.get('Sede','')}")
+
+                        col_a, col_b, col_c = st.columns(3)
+                        col_a.metric("Totale Scontrini", _fmt(force_numeric(r.get("Tot_Scontrini", 0))))
+                        col_b.metric("Totale Fatture",   _fmt(force_numeric(r.get("Tot_Fatture", 0))))
+                        col_c.metric("Totale Generale",  _fmt(force_numeric(r.get("Tot_Generale", 0))))
+
+                        col_d, col_e = st.columns(2)
+                        col_d.metric("Saldo Iniziale", _fmt(force_numeric(r.get("Saldo_Iniziale", 0))))
+                        col_e.metric("Saldo Finale",   _fmt(force_numeric(r.get("Saldo_Finale", 0))))
+
+                        if r.get("Note"):
+                            st.info(f"📝 Note: {r.get('Note')}")
+
+                        pdf_bytes = genera_pdf_quadratura(r)
+                        if pdf_bytes:
+                            nome_file = (
+                                f"{sede.replace(' ', '_')}_"
+                                f"{data_cerca.strftime('%d-%m-%Y')}.pdf"
+                            )
+                            st.download_button(
+                                "📥 Scarica PDF",
+                                pdf_bytes, nome_file,
+                                "application/pdf",
+                                key=f"dl_cerca_{r.get('SHEET_ROW', 0)}",
+                                use_container_width=True
                             )
 
-                            md1, md2 = st.columns(2)
-                            mod_data = md1.date_input("Data *", value=cur_date_val,
-                                                      format="DD/MM/YYYY", key="mod_data")
-                            mod_sess = md2.text_input("Sessione", value=cur_sess,
-                                                      key="mod_sess", max_chars=MAX_INPUT_LEN)
+    with tab_rivedi:
+        st.markdown("**Ultimi 30 giorni di quadrature per questa sede.**")
 
-                            mp1, mp2 = st.columns(2)
-                            mod_prog = mp1.text_input("Programma", value=cur_prog,
-                                                      key="mod_prog", max_chars=MAX_INPUT_LEN)
-                            mod_liv  = mp2.text_input("Livello",   value=cur_liv,
-                                                      key="mod_liv",  max_chars=MAX_INPUT_LEN)
+        if st.button("🔄 Aggiorna lista", key="btn_aggiorna_rivedi"):
+            st.rerun()
 
-                            mn1, mn2, mn3, mn4 = st.columns(4)
-                            mod_kmh  = mn1.text_input("Km/h",              value=cur_kmh,  key="mod_kmh")
-                            mod_km   = mn2.text_input("Km",                value=cur_km,   key="mod_km")
-                            mod_cal  = mn3.text_input("Calorie",           value=cur_cal,  key="mod_cal")
-                            mod_temp = mn4.text_input("Temp. Acqua (C)",  value=cur_temp, key="mod_temp")
+        with st.spinner("Caricamento..."):
+            records_tutti = fetch_quadrature_data(sede)
 
-                            mod_note = st.text_area("Note", value=cur_note,
-                                                    key="mod_note", max_chars=256)
+        limite = datetime.now() - timedelta(days=30)
+        records_recenti = []
+        for r in records_tutti:
+            try:
+                d = datetime.strptime(str(r.get("Data", "")).strip(), "%d/%m/%Y")
+                if d >= limite:
+                    records_recenti.append(r)
+            except ValueError:
+                pass
+        records_recenti.sort(key=lambda x: datetime.strptime(x.get("Data","01/01/2000"), "%d/%m/%Y"), reverse=True)
 
-                            col_salva_m, col_ann_m = st.columns(2)
-                            if col_salva_m.button("💾 Salva Modifiche", use_container_width=True,
-                                                  key="btn_mod_salva"):
-                                errori_m = []
-                                if not mod_nome:    errori_m.append("Nome")
-                                if not mod_cognome: errori_m.append("Cognome")
-                                if not any([(mod_kmh or "").strip(),
-                                            (mod_km  or "").strip(),
-                                            (mod_cal or "").strip()]):
-                                    errori_m.append("almeno un valore tra Km/h, Km, Calorie")
+        if not records_recenti:
+            st.info("Nessuna quadratura negli ultimi 30 giorni.")
+        else:
+            for r in records_recenti:
+                label = f"{r.get('Data','')} — {r.get('Operatore','')} — Tot. {_fmt(force_numeric(r.get('Tot_Generale',0)))}"
+                with st.expander(label):
+                    col_a, col_b, col_c = st.columns(3)
+                    col_a.metric("Tot. Scontrini", _fmt(force_numeric(r.get("Tot_Scontrini", 0))))
+                    col_b.metric("Tot. Fatture",   _fmt(force_numeric(r.get("Tot_Fatture", 0))))
+                    col_c.metric("Tot. Generale",  _fmt(force_numeric(r.get("Tot_Generale", 0))))
 
-                                if errori_m:
-                                    st.error(f"Compila i campi obbligatori: {', '.join(errori_m)}")
-                                else:
-                                    with st.spinner("Salvataggio modifiche in corso..."):
-                                        try:
-                                            sheet_m = get_sheet()
-                                            orig    = sheet_m.row_values(row_number_mod)
-                                            while len(orig) < 18:
-                                                orig.append("")
+                    col_d, col_e = st.columns(2)
+                    col_d.metric("Saldo Iniziale", _fmt(force_numeric(r.get("Saldo_Iniziale", 0))))
+                    col_e.metric("Saldo Finale",   _fmt(force_numeric(r.get("Saldo_Finale", 0))))
 
-                                            updated_row = [
-                                                sanifica(f"{mod_nome} {mod_cognome}"),        # A
-                                                sanifica(mod_nome),                           # B
-                                                sanifica(mod_cognome),                        # C
-                                                orig[3],                                      # D (preservato)
-                                                orig[4],                                      # E (preservato)
-                                                mod_data.strftime("%d/%m/%Y"),                # F
-                                                sanifica(mod_sess),                           # G
-                                                sanifica(mod_prog),                           # H
-                                                sanifica(mod_liv),                            # I
-                                                _nv(mod_kmh), _nv(mod_km), _nv(mod_cal),     # J K L
-                                                sanifica(mod_sede),                           # M
-                                                orig[13],                                     # N (preservato)
-                                                orig[14],                                     # O (preservato)
-                                                orig[15],                                     # P (preservato)
-                                                _nv(mod_temp),                                # Q
-                                                sanifica(mod_note),                           # R
-                                            ]
+                    if r.get("Note"):
+                        st.info(f"📝 Note: {r.get('Note')}")
 
-                                            ok = _retry(
-                                                sheet_m.update,
-                                                f"A{row_number_mod}:R{row_number_mod}",
-                                                [updated_row]
-                                            )
-                                            if ok:
-                                                del st.session_state["sel_modifica"]
-                                                fetch_all_data.clear()
-                                                invalida_df_cache()
-                                                st.success("✅ Riga modificata correttamente!")
-                                                st.rerun()
-                                            else:
-                                                st.error("❌ Modifica fallita. Riprova.")
-                                        except Exception as e:
-                                            logger.error("Errore modifica riga: %s", e)
-                                            st.error(f"Errore durante la modifica: {e}")
-
-                            if col_ann_m.button("❌ Annulla", use_container_width=True,
-                                                key="btn_mod_ann"):
-                                del st.session_state["sel_modifica"]
-                                st.rerun()
-
-                # ── CANCELLA RIGA ─────────────────────────────────────────
-                with st.expander("🗑️ Cancella una riga dall'archivio"):
-                    opzioni = [
-                        {
-                            "label":      f"{r[c_data_g].strftime('%d/%m/%Y')} — {r['Nome']} {r['Cognome']}",
-                            "row_number":  r["GOOGLE_SHEET_ROW"],
-                        }
-                        for _, r in df_recenti.iterrows()
-                    ]
-
-                    scelta_idx = st.selectbox(
-                        "Seleziona la sessione da eliminare:",
-                        range(len(opzioni)),
-                        format_func=lambda i: opzioni[i]["label"],
-                        index=None,
-                        key="sel_cancella"
-                    )
-
-                    if scelta_idx is not None:
-                        scelta = opzioni[scelta_idx]
-                        st.warning(
-                            f"⚠️ Stai per eliminare: **{scelta['label']}**. "
-                            "Questa azione è irreversibile."
+                    pdf_bytes = genera_pdf_quadratura(r)
+                    row_id = r.get("SHEET_ROW", 0)
+                    if pdf_bytes:
+                        data_label = str(r.get("Data","")).replace("/","-")
+                        st.download_button(
+                            "📥 Scarica PDF",
+                            pdf_bytes,
+                            f"{sede.replace(' ','_')}_{data_label}.pdf",
+                            "application/pdf",
+                            key=f"dl_rivedi_{row_id}",
+                            use_container_width=True
                         )
-                        col_si, col_no = st.columns(2)
-                        if col_si.button("✅ Sì, elimina", use_container_width=True):
-                            with st.spinner("Eliminazione in corso..."):
-                                sheet = get_sheet()
-                                ok = _retry(sheet.delete_rows, scelta["row_number"])
-                                if ok:
-                                    del st.session_state["sel_cancella"]
-                                    invalida_df_cache()
-                                    fetch_all_data.clear()
-                                    st.rerun()
-                                else:
-                                    st.error("❌ Eliminazione fallita.")
-                        if col_no.button("❌ Annulla", use_container_width=True):
-                            del st.session_state["sel_cancella"]
+
+                    st.warning("⚠️ Zona pericolosa — la cancellazione è irreversibile.")
+                    key_confirm = f"confirm_del_{row_id}"
+                    if not st.session_state.get(key_confirm, False):
+                        if st.button("🗑️ Elimina questa quadratura",
+                                     key=f"btn_del1_{row_id}", use_container_width=True):
+                            st.session_state[key_confirm] = True
                             st.rerun()
+                    else:
+                        st.error(f"Confermi l'eliminazione di **{r.get('Data','')} — {r.get('Operatore','')}**?")
+                        col_si, col_no = st.columns(2)
+                        if col_si.button("✅ Sì, elimina", key=f"btn_del_ok_{row_id}",
+                                         use_container_width=True):
+                            with st.spinner("Eliminazione in corso..."):
+                                ws_del = get_or_create_quadrature_sheet()
+                                ok = _retry(ws_del.delete_rows, row_id)
+                            if ok:
+                                st.session_state[key_confirm] = False
+                                fetch_quadrature_data.clear()
+                                st.success("✅ Quadratura eliminata.")
+                                st.rerun()
+                            else:
+                                st.error("❌ Eliminazione fallita. Riprova.")
+                        if col_no.button("❌ Annulla", key=f"btn_del_no_{row_id}",
+                                         use_container_width=True):
+                            st.session_state[key_confirm] = False
+                            st.rerun()
+
+
+def render_ricerca_report(dati_raw: list[dict], df_norm: pd.DataFrame):
+    """Pagina Ricerca Atleta e Report PDF."""
+    st.subheader("🔍 Ricerca Atleta e Report PDF")
+
+    with st.container(border=True):
+        col1, col2 = st.columns(2)
+        n_input = col1.text_input("Filtra Nome",    key="src_n", max_chars=MAX_INPUT_LEN)
+        c_input = col2.text_input("Filtra Cognome", key="src_c", max_chars=MAX_INPUT_LEN)
+
+        if (n_input or c_input) and dati_raw:
+            mask = (
+                df_norm["Nome"].astype(str).str.contains(n_input, case=False, na=False, regex=False)
+                & df_norm["Cognome"].astype(str).str.contains(c_input, case=False, na=False, regex=False)
+            )
+            res = df_norm[mask].copy()
+
+            if not res.empty:
+                c_data_col = get_exact_col(res.columns, "DATA")
+                if c_data_col:
+                    res[c_data_col] = pd.to_datetime(res[c_data_col], dayfirst=True, errors="coerce")
+                    res = res.sort_values(c_data_col, ascending=False)
+
+                df_view    = filtra_privacy(res)
+                df_display = df_view.copy()
+                if c_data_col and c_data_col in df_display.columns:
+                    df_display[c_data_col] = df_display[c_data_col].dt.strftime("%d/%m/%Y")
+
+                st.dataframe(df_display, use_container_width=True)
+
+                nome_file_pdf = f"Report_{datetime.now():%d%m%Y}_{n_input}_{c_input}.pdf".replace(" ", "_")
+                pdf_out = generate_pdf(df_view, f"{n_input} {c_input}")
+                if pdf_out:
+                    st.download_button(
+                        "📥 Scarica Report PDF", pdf_out,
+                        nome_file_pdf, "application/pdf",
+                        use_container_width=True
+                    )
+            else:
+                st.warning("Nessun atleta trovato.")
+
+
+def get_df_recenti_30gg(dati_raw: list[dict], df_norm: pd.DataFrame):
+    """Helper per filtrare le sessioni degli ultimi 30 giorni."""
+    if not dati_raw:
+        return pd.DataFrame(), None
+    c_data_g = get_exact_col(df_norm.columns, "DATA")
+    if not c_data_g:
+        return pd.DataFrame(), None
+    df_glob = df_norm.copy()
+    df_glob[c_data_g] = pd.to_datetime(df_glob[c_data_g], dayfirst=True, errors="coerce")
+    limite = datetime.now() - timedelta(days=30)
+    df_recenti = df_glob[df_glob[c_data_g] >= limite].copy().sort_values(c_data_g, ascending=False)
+    return df_recenti, c_data_g
+
+
+def render_archivio_recente(dati_raw: list[dict], df_norm: pd.DataFrame):
+    """Pagina Archivio Recente (30gg)."""
+    st.subheader("📊 Archivio Recente (30gg)")
+    df_recenti, c_data_g = get_df_recenti_30gg(dati_raw, df_norm)
+
+    if df_recenti.empty:
+        st.info("Nessuna sessione registrata negli ultimi 30 giorni.")
+        return
+
+    df_rec_disp = filtra_privacy(df_recenti).copy()
+    if c_data_g and c_data_g in df_rec_disp.columns:
+        df_rec_disp[c_data_g] = df_rec_disp[c_data_g].dt.strftime("%d/%m/%Y")
+    st.dataframe(df_rec_disp, use_container_width=True)
+
+
+def render_modifica_riga(dati_raw: list[dict], df_norm: pd.DataFrame):
+    """Pagina Modifica una riga dall'archivio."""
+    st.subheader("✏️ Modifica una riga dall'archivio")
+    df_recenti, c_data_g = get_df_recenti_30gg(dati_raw, df_norm)
+
+    if df_recenti.empty:
+        st.info("Nessuna sessione recente disponibile per la modifica.")
+        return
+
+    righe_mod = [
+        {
+            "label":      f"{r[c_data_g].strftime('%d/%m/%Y')} — {r['Nome']} {r['Cognome']}",
+            "row_number": r["GOOGLE_SHEET_ROW"],
+        }
+        for _, r in df_recenti.iterrows()
+    ]
+
+    mod_idx = st.selectbox(
+        "Seleziona la sessione da modificare:",
+        range(len(righe_mod)),
+        format_func=lambda i: righe_mod[i]["label"],
+        index=None,
+        key="sel_modifica"
+    )
+
+    if mod_idx is not None:
+        row_number_mod = righe_mod[mod_idx]["row_number"]
+        rows_list      = list(df_recenti.iterrows())
+        _, r_cur       = rows_list[mod_idx]
+        cols_rec       = df_recenti.columns.tolist()
+
+        c_kmh_m  = get_exact_col(cols_rec, "KMH")
+        c_km_m   = get_exact_col(cols_rec, "KM")
+        c_cal_m  = get_exact_col(cols_rec, "CALORIE")
+        c_prog_m = get_exact_col(cols_rec, "PROGRAMMA")
+        c_liv_m  = get_exact_col(cols_rec, "LIVELLO")
+        c_temp_m = get_exact_col(cols_rec, "TEMP")
+        c_note_m = next((c for c in cols_rec if str(c).strip().upper() == "NOTE"), None)
+        c_sede_m = next((c for c in cols_rec if "SEDE" in str(c).upper()), None)
+        c_sess_m = next((c for c in cols_rec
+                         if "SESS" in str(c).upper() or "DUR" in str(c).upper()), None)
+
+        cur_nome    = str(r_cur.get("Nome",    ""))
+        cur_cognome = str(r_cur.get("Cognome", ""))
+        cur_sede    = str(r_cur.get(c_sede_m,  "")) if c_sede_m else "Prati"
+        cur_data_s  = str(r_cur.get(c_data_g,  ""))
+        cur_sess    = str(r_cur.get(c_sess_m,  "")) if c_sess_m else ""
+        cur_prog    = str(r_cur.get(c_prog_m,  "")) if c_prog_m else ""
+        cur_liv     = str(r_cur.get(c_liv_m,   "")) if c_liv_m  else ""
+        cur_kmh     = str(r_cur.get(c_kmh_m,   "")) if c_kmh_m  else ""
+        cur_km      = str(r_cur.get(c_km_m,    "")) if c_km_m   else ""
+        cur_cal     = str(r_cur.get(c_cal_m,   "")) if c_cal_m  else ""
+        cur_temp    = str(r_cur.get(c_temp_m,  "")) if c_temp_m else ""
+        cur_note    = str(r_cur.get(c_note_m,  "")) if c_note_m else ""
+
+        try:
+            cur_date_val = datetime.strptime(cur_data_s.strip()[:10], "%Y-%m-%d").date()
+        except ValueError:
+            try:
+                cur_date_val = datetime.strptime(cur_data_s.strip(), "%d/%m/%Y").date()
+            except ValueError:
+                cur_date_val = datetime.today().date()
+
+        st.info(f"Stai modificando: **{cur_nome} {cur_cognome}** — {cur_date_val.strftime('%d/%m/%Y')}")
+
+        with st.container(border=True):
+            st.markdown("**Modifica i campi che vuoi aggiornare, poi clicca Salva Modifiche.**")
+
+            m1, m2, m3 = st.columns(3)
+            mod_nome    = m1.text_input("Nome *",    value=cur_nome,    key="mod_nome",    max_chars=MAX_INPUT_LEN)
+            mod_cognome = m2.text_input("Cognome *", value=cur_cognome, key="mod_cognome", max_chars=MAX_INPUT_LEN)
+            sedi_list   = ["Prati", "Corso Trieste"]
+            mod_sede    = m3.selectbox(
+                "Sede *", sedi_list,
+                index=sedi_list.index(cur_sede) if cur_sede in sedi_list else 0,
+                key="mod_sede"
+            )
+
+            md1, md2 = st.columns(2)
+            mod_data = md1.date_input("Data *", value=cur_date_val,
+                                      format="DD/MM/YYYY", key="mod_data")
+            mod_sess = md2.text_input("Sessione", value=cur_sess,
+                                      key="mod_sess", max_chars=MAX_INPUT_LEN)
+
+            mp1, mp2 = st.columns(2)
+            mod_prog = mp1.text_input("Programma", value=cur_prog,
+                                      key="mod_prog", max_chars=MAX_INPUT_LEN)
+            mod_liv  = mp2.text_input("Livello",   value=cur_liv,
+                                      key="mod_liv",  max_chars=MAX_INPUT_LEN)
+
+            mn1, mn2, mn3, mn4 = st.columns(4)
+            mod_kmh  = mn1.text_input("Km/h",              value=cur_kmh,  key="mod_kmh")
+            mod_km   = mn2.text_input("Km",                value=cur_km,   key="mod_km")
+            mod_cal  = mn3.text_input("Calorie",           value=cur_cal,  key="mod_cal")
+            mod_temp = mn4.text_input("Temp. Acqua (C)",  value=cur_temp, key="mod_temp")
+
+            mod_note = st.text_area("Note", value=cur_note,
+                                    key="mod_note", max_chars=256)
+
+            col_salva_m, col_ann_m = st.columns(2)
+            if col_salva_m.button("💾 Salva Modifiche", use_container_width=True,
+                                  key="btn_mod_salva"):
+                errori_m = []
+                if not mod_nome:    errori_m.append("Nome")
+                if not mod_cognome: errori_m.append("Cognome")
+                if not any([(mod_kmh or "").strip(),
+                            (mod_km  or "").strip(),
+                            (mod_cal or "").strip()]):
+                    errori_m.append("almeno un valore tra Km/h, Km, Calorie")
+
+                if errori_m:
+                    st.error(f"Compila i campi obbligatori: {', '.join(errori_m)}")
+                else:
+                    with st.spinner("Salvataggio modifiche in corso..."):
+                        try:
+                            sheet_m = get_sheet()
+                            orig    = sheet_m.row_values(row_number_mod)
+                            while len(orig) < 18:
+                                orig.append("")
+
+                            updated_row = [
+                                sanifica(f"{mod_nome} {mod_cognome}"),
+                                sanifica(mod_nome),
+                                sanifica(mod_cognome),
+                                orig[3],
+                                orig[4],
+                                mod_data.strftime("%d/%m/%Y"),
+                                sanifica(mod_sess),
+                                sanifica(mod_prog),
+                                sanifica(mod_liv),
+                                _nv(mod_kmh), _nv(mod_km), _nv(mod_cal),
+                                sanifica(mod_sede),
+                                orig[13],
+                                orig[14],
+                                orig[15],
+                                _nv(mod_temp),
+                                sanifica(mod_note),
+                            ]
+
+                            ok = _retry(
+                                sheet_m.update,
+                                f"A{row_number_mod}:R{row_number_mod}",
+                                [updated_row]
+                            )
+                            if ok:
+                                del st.session_state["sel_modifica"]
+                                fetch_all_data.clear()
+                                invalida_df_cache()
+                                st.success("✅ Riga modificata correttamente!")
+                                st.rerun()
+                            else:
+                                st.error("❌ Modifica fallita. Riprova.")
+                        except Exception as e:
+                            logger.error("Errore modifica riga: %s", e)
+                            st.error(f"Errore durante la modifica: {e}")
+
+            if col_ann_m.button("❌ Annulla", use_container_width=True,
+                                key="btn_mod_ann"):
+                del st.session_state["sel_modifica"]
+                st.rerun()
+
+
+def render_cancella_riga(dati_raw: list[dict], df_norm: pd.DataFrame):
+    """Pagina Cancella una riga dall'archivio."""
+    st.subheader("🗑️ Cancella una riga dall'archivio")
+    df_recenti, c_data_g = get_df_recenti_30gg(dati_raw, df_norm)
+
+    if df_recenti.empty:
+        st.info("Nessuna sessione recente disponibile per la cancellazione.")
+        return
+
+    opzioni = [
+        {
+            "label":      f"{r[c_data_g].strftime('%d/%m/%Y')} — {r['Nome']} {r['Cognome']}",
+            "row_number": r["GOOGLE_SHEET_ROW"],
+        }
+        for _, r in df_recenti.iterrows()
+    ]
+
+    scelta_idx = st.selectbox(
+        "Seleziona la sessione da eliminare:",
+        range(len(opzioni)),
+        format_func=lambda i: opzioni[i]["label"],
+        index=None,
+        key="sel_cancella"
+    )
+
+    if scelta_idx is not None:
+        scelta = opzioni[scelta_idx]
+        st.warning(
+            f"⚠️ Stai per eliminare: **{scelta['label']}**. "
+            "Questa azione è irreversibile."
+        )
+        col_si, col_no = st.columns(2)
+        if col_si.button("✅ Sì, elimina", use_container_width=True):
+            with st.spinner("Eliminazione in corso..."):
+                sheet = get_sheet()
+                ok = _retry(sheet.delete_rows, scelta["row_number"])
+                if ok:
+                    del st.session_state["sel_cancella"]
+                    invalida_df_cache()
+                    fetch_all_data.clear()
+                    st.success("✅ Riga eliminata correttamente!")
+                    st.rerun()
+                else:
+                    st.error("❌ Eliminazione fallita.")
+        if col_no.button("❌ Annulla", use_container_width=True):
+            del st.session_state["sel_cancella"]
+            st.rerun()
+
+
+def render_crm():
+    """Sezione CRM (pronta per essere collegata al nuovo database)."""
+    if st.button("← Torna a Nuova Sessione"):
+        st.session_state.pagina = "nuova_sessione"
+        st.rerun()
+    st.subheader("🗂️ Gestione CRM")
+    st.info("Modulo CRM pronto. In attesa delle specifiche del nuovo database Excel/Google Sheets.")
+
+
+def render_lead():
+    """Sezione LEAD (pronta per essere collegata al nuovo database)."""
+    if st.button("← Torna a Nuova Sessione"):
+        st.session_state.pagina = "nuova_sessione"
+        st.rerun()
+    st.subheader("🎯 Gestione LEAD")
+    st.info("Modulo LEAD pronto. In attesa delle specifiche del nuovo database Excel/Google Sheets.")
+
+
+# ===========================================================================
+# APP PRINCIPALE & NAVIGAZIONE SIDEBAR
+# ===========================================================================
+check_auth()
+
+if "pagina" not in st.session_state:
+    st.session_state.pagina = "nuova_sessione"
+
+def vai_a(destinazione: str):
+    # Pulizia eventuali conferme pendenti cambio pagina
+    for k in list(st.session_state.keys()):
+        if k.startswith("confirm_del_"):
+            del st.session_state[k]
+    st.session_state.pagina = destinazione
+
+# ── SIDEBAR DI NAVIGAZIONE ─────────────────────────────────────────────────
+with st.sidebar:
+    if os.path.exists("logo.png"):
+        st.image("logo.png", use_container_width=True)
+    else:
+        st.title("🚴‍♂️ AQUATIME")
+
+    st.divider()
+
+    # Sezione principale Workout
+    st.caption("WORKOUT & ARCHIVIO")
+    if st.button("📝 Nuova Sessione", use_container_width=True,
+                 type="primary" if st.session_state.pagina == "nuova_sessione" else "secondary"):
+        vai_a("nuova_sessione")
+        st.rerun()
+
+    if st.button("🔍 Ricerca Atleta e Report PDF", use_container_width=True,
+                 type="primary" if st.session_state.pagina == "ricerca_report" else "secondary"):
+        vai_a("ricerca_report")
+        st.rerun()
+
+    if st.button("📊 Archivio Recente (30gg)", use_container_width=True,
+                 type="primary" if st.session_state.pagina == "archivio_30gg" else "secondary"):
+        vai_a("archivio_30gg")
+        st.rerun()
+
+    if st.button("✏️ Modifica riga archivio", use_container_width=True,
+                 type="primary" if st.session_state.pagina == "modifica_riga" else "secondary"):
+        vai_a("modifica_riga")
+        st.rerun()
+
+    if st.button("🗑️ Cancella riga archivio", use_container_width=True,
+                 type="primary" if st.session_state.pagina == "cancella_riga" else "secondary"):
+        vai_a("cancella_riga")
+        st.rerun()
+
+    st.divider()
+
+    # Sezione Quadratura Cassa Giornaliera
+    st.caption("QUADRATURA CASSA GIORNALIERA")
+    with st.expander("💰 Quadratura Cassa", expanded=st.session_state.pagina in ("quad_Prati", "quad_Corso Trieste")):
+        if st.button("🏛️ Quadratura Prati", use_container_width=True,
+                     type="primary" if st.session_state.pagina == "quad_Prati" else "secondary"):
+            vai_a("quad_Prati")
+            st.rerun()
+        if st.button("🏛️ Quadratura Corso Trieste", use_container_width=True,
+                     type="primary" if st.session_state.pagina == "quad_Corso Trieste" else "secondary"):
+            vai_a("quad_Corso Trieste")
+            st.rerun()
+
+    st.divider()
+
+    # Sezione CRM & LEAD
+    st.caption("COMMERCIALI")
+    if st.button("🗂️ CRM", use_container_width=True,
+                 type="primary" if st.session_state.pagina == "crm" else "secondary"):
+        vai_a("crm")
+        st.rerun()
+    if st.button("🎯 LEAD", use_container_width=True,
+                 type="primary" if st.session_state.pagina == "lead" else "secondary"):
+        vai_a("lead")
+        st.rerun()
+
+# ── CONTENUTO PANNELLO CENTRALE ────────────────────────────────────────────
+try:
+    pag = st.session_state.pagina
+
+    if pag == "nuova_sessione":
+        render_nuova_sessione()
+
+    elif pag == "quad_Prati":
+        render_form_quadratura("Prati")
+
+    elif pag == "quad_Corso Trieste":
+        render_form_quadratura("Corso Trieste")
+
+    elif pag == "crm":
+        render_crm()
+
+    elif pag == "lead":
+        render_lead()
+
+    elif pag in ("ricerca_report", "archivio_30gg", "modifica_riga", "cancella_riga"):
+        try:
+            dati_raw = fetch_all_data(ID_FOGLIO)
+        except Exception as e:
+            logger.error("Errore fetch dati: %s", e)
+            st.error(f"Impossibile caricare i dati dal foglio: {e}")
+            st.stop()
+
+        df_norm = get_df_normalizzato(dati_raw)
+
+        if pag == "ricerca_report":
+            render_ricerca_report(dati_raw, df_norm)
+        elif pag == "archivio_30gg":
+            render_archivio_recente(dati_raw, df_norm)
+        elif pag == "modifica_riga":
+            render_modifica_riga(dati_raw, df_norm)
+        elif pag == "cancella_riga":
+            render_cancella_riga(dati_raw, df_norm)
 
 except Exception as e:
     logger.error("Errore generale: %s", e)
